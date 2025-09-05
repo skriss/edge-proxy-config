@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: istio-envoy-custom-bootstrap-config
+  namespace: openshift-ingress
+data:
+  custom_bootstrap.yaml: |
+    # Untrusted downstreams:
+    overload_manager:
+      refresh_interval: 0.25s
+      resource_monitors:
+      - name: "envoy.resource_monitors.fixed_heap"
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.resource_monitors.fixed_heap.v3.FixedHeapConfig
+          # TODO: Tune for your system.
+          max_heap_size_bytes: 1073741824  # 1 GiB
+      actions:
+      - name: "envoy.overload_actions.shrink_heap"
+        triggers:
+        - name: "envoy.resource_monitors.fixed_heap"
+          threshold:
+            value: 0.95
+      - name: "envoy.overload_actions.stop_accepting_requests"
+        triggers:
+        - name: "envoy.resource_monitors.fixed_heap"
+          threshold:
+            value: 0.98
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-bootstrap-config
+  namespace: openshift-ingress
+  # ref. https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#gatewayclass-defaults
+  labels:
+    gateway.istio.io/defaults-for-class: openshift-default # MUST match the name of the created GatewayClass
+data:
+  deployment: |
+    metadata:
+      annotations:
+        additional-annotation: some-value
+    spec:
+      template:
+        spec:
+          containers:
+          - name: istio-proxy
+            env:
+            - name: ISTIO_BOOTSTRAP_OVERRIDE
+              value: /etc/istio/custom-bootstrap/custom_bootstrap.yaml
+            volumeMounts:
+            - name: custom-bootstrap-volume
+              mountPath: /etc/istio/custom-bootstrap
+              readOnly: true
+          volumes:
+          - name: custom-bootstrap-volume
+            configMap:
+              name: istio-envoy-custom-bootstrap-config
+              defaultMode: 420
+              optional: false
